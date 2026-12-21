@@ -35,6 +35,9 @@ import { InstructorAssignmentController } from './instructor-assignment.controll
 import { CourseImportService } from './course-import.service';
 import { CourseImportController } from './course-import.controller';
 import { AuditModule } from '../audit/audit.module';
+import { Quiz } from '../quizzes/quiz.entity';
+import { QuizQuestion } from '../quizzes/quiz-question.entity';
+import { Attachment } from '../attachments/attachment.entity';
 
 @Module({
   imports: [
@@ -48,6 +51,9 @@ import { AuditModule } from '../audit/audit.module';
       CoursePrerequisite,
       User,
       CourseInstructor,
+      Quiz,
+      QuizQuestion,
+      Attachment,
     ]),
     SearchModule,
     NotificationsModule,

@@ -130,6 +130,41 @@ jobs:
       - name: Build WASM contracts
         run: ./scripts/build.sh
 
+      - name: Check contract WASM sizes
+        run: |
+          MAX_SIZE=65536  # 64 KB
+          shopt -s nullglob
+          wasms=(target/wasm32-unknown-unknown/release/*.wasm)
+          if [ ${#wasms[@]} -eq 0 ]; then
+            echo "ERROR: no WASM binaries found in target/wasm32-unknown-unknown/release"
+            exit 1
+          fi
+          {
+            echo "### Contract WASM sizes"
+            echo ""
+            echo "| Contract | Size (bytes) | Size (KB) | Budget (64 KB) |"
+            echo "| --- | ---: | ---: | --- |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          failed=0
+          for wasm in "${wasms[@]}"; do
+            size=$(wc -c < "$wasm")
+            kb=$(awk -v s="$size" 'BEGIN { printf "%.2f", s / 1024 }')
+            name=$(basename "$wasm")
+            echo "$name: ${size} bytes"
+            if [ "$size" -gt "$MAX_SIZE" ]; then
+              echo "ERROR: $name exceeds 64 KB (${size} bytes)"
+              echo "| $name | $size | $kb | FAIL |" >> "$GITHUB_STEP_SUMMARY"
+              failed=1
+            else
+              echo "| $name | $size | $kb | OK |" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
+          if [ "$failed" -ne 0 ]; then
+            echo "One or more contract WASM binaries exceed the 64 KB size budget."
+            exit 1
+          fi
+        working-directory: contracts
+
       - name: Upload WASM artifacts
         uses: actions/upload-artifact@v4
         with:
