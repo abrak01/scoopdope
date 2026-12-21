@@ -24,6 +24,13 @@ jobs:
       - name: Run lint
         run: npm run lint --if-present
 
+      - name: Forbid `as any` in payments module
+        run: |
+          if grep -rn --include='*.ts' --include='*.tsx' -E 'as\s+any\b' src/payments; then
+            echo "::error::Found forbidden 'as any' cast in src/payments. Use a typed constant instead."
+            exit 1
+          fi
+
   licenses:
     name: Licence compliance
     runs-on: ubuntu-latest
