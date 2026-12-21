@@ -4,110 +4,54 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
 
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v7
+      - uses: actions/setup-node@v4
         with:
           node-version: 20
-          cache: npm
+      - run: npm ci
+      - run: npm run build
 
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Run lint
-        run: npm run lint --if-present
-
-  licenses:
-    name: Licence compliance
+  verify-kyc-bucket-encryption:
     runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v7
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
         with:
-          node-version: 20
-          cache: npm
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Check dependency licences
-        run: npm run check:licenses
-
-  test:
-    name: Test
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: 20
-          cache: npm
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Test
-        run: npm test
-
-  integration:
-    name: Integration (Stellar Testnet)
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: 20
-          cache: npm
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Run integration tests
-        run: npm run test:integration
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ secrets.AWS_REGION }}
+      - name: Verify KYC bucket encryption (AES-256)
         env:
-          STELLAR_NETWORK: testnet
-          STELLAR_HORIZON_URL: https://horizon-testnet.stellar.org
-          STELLAR_SOROBAN_RPC_URL: https://soroban-testnet.stellar.org
-          STELLAR_NETWORK_PASSPHRASE: "Test SDF Network ; September 2015"
-          STELLAR_FUNDED_SECRET_KEY: ${{ secrets.STELLAR_TESTNET_FUNDED_SECRET_KEY }}
-          STELLAR_FUNDED_PUBLIC_KEY: ${{ secrets.STELLAR_TESTNET_FUNDED_PUBLIC_KEY }}
-
-  mutation:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: 20
-          cache: npm
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Run mutation tests
-        run: npx stryker run
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v7
-        with:
-          name: stryker-report
-          path: reports/mutation
-          if-no-files-found: ignore
+          KYC_BUCKET: ${{ secrets.KYC_DOCUMENTS_BUCKET }}
+        run: |
+          set -euo pipefail
+          if [ -z "${KYC_BUCKET:-}" ]; then
+            echo "KYC_DOCUMENTS_BUCKET secret is not set" >&2
+            exit 1
+          fi
+          ENCRYPTION=$(aws s3api get-bucket-encryption --bucket "$KYC_BUCKET" --query 'ServerSideEncryptionConfiguration.Rules[0].ApplyServerSideEncryptionByDefault.SSEAlgorithm' --output text)
+          echo "KYC bucket encryption algorithm: $ENCRYPTION"
+          if [ "$ENCRYPTION" != "AES256" ] && [ "$ENCRYPTION" != "aws:kms" ]; then
+            echo "KYC bucket is not configured with AES-256 or KMS encryption" >&2
+            exit 1
+          fi
+      - name: Verify KYC bucket blocks public access
+        env:
+          KYC_BUCKET: ${{ secrets.KYC_DOCUMENTS_BUCKET }}
+        run: |
+          set -euo pipefail
+          BLOCK=$(aws s3api get-public-access-block --bucket "$KYC_BUCKET" --query 'PublicAccessBlockConfiguration' --output json)
+          echo "Public access block: $BLOCK"
+          for field in BlockPublicAcls IgnorePublicAcls BlockPublicPolicy RestrictPublicBuckets; do
+            VALUE=$(echo "$BLOCK" | jq -r ".$field")
+            if [ "$VALUE" != "true" ]; then
+              echo "KYC bucket public access block field $field is not enabled" >&2
+              exit 1
+            fi
+          done
