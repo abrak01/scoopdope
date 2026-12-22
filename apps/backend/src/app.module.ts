@@ -57,6 +57,7 @@ import { BatchModule } from './batch/batch.module';
 import { ImportExportModule } from './import-export/import-export.module';
 import { ScormModule } from './import-export/scorm/scorm.module';
 import { CollaborationModule } from './collaboration/collaboration.module';
+import { StudyGroupsModule } from './study-groups/study-groups.module';
 import { JobsModule } from './jobs/jobs.module';
 import { AuthLoggerMiddleware } from './auth/auth-logger.middleware';
 import { CsrfMiddleware } from './common/middleware/csrf.middleware';
@@ -163,6 +164,7 @@ export class GracefulShutdownService implements OnApplicationShutdown {
     CdnModule,
     AccessControlModule,
     CollaborationModule,
+    StudyGroupsModule,
     RateLimitModule,
     AuditModule,
     DownloadsModule,
