@@ -5,17 +5,25 @@ on:
     branches: ['**']
     paths:
       - 'contracts/**'
+      - 'stellar/**'
+      - 'certificates/**'
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'scripts/validate-abis.js'
+      - 'docker-compose.test.yml'
+      - 'tests/e2e/**'
       - '.github/workflows/contracts.yml'
   pull_request:
     branches: [main, develop]
     paths:
       - 'contracts/**'
+      - 'stellar/**'
+      - 'certificates/**'
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'scripts/validate-abis.js'
+      - 'docker-compose.test.yml'
+      - 'tests/e2e/**'
       - '.github/workflows/contracts.yml'
 
 jobs:
@@ -253,3 +261,106 @@ jobs:
 
       - name: Run e2e suite
         run: npm run test:e2e -- --grep @e2e
+
+  e2e-contracts:
+    name: Contracts - E2E Certificate Issuance
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Runs on pushes to main and on PRs touching stellar/, certificates/ or contracts/.
+    if: |
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'pull_request' && (
+        contains(github.event.pull_request.changed_files, 'stellar/') ||
+        contains(github.event.pull_request.changed_files, 'certificates/') ||
+        contains(github.event.pull_request.changed_files, 'contracts/')
+      ))
+
+    env:
+      STELLAR_NETWORK: local
+      STELLAR_RPC_URL: http://localhost:8000/soroban/rpc
+      STELLAR_HORIZON_URL: http://localhost:8000
+      API_BASE_URL: http://localhost:3000
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/app_test
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            contracts
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Start local Soroban test stack
+        run: docker compose -f docker-compose.test.yml up -d --wait
+
+      - name: Wait for Soroban RPC
+        run: |
+          for i in $(seq 1 60); do
+            if curl -sf "$STELLAR_RPC_URL" > /dev/null; then
+              echo "Soroban RPC is ready."
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "::error::Soroban RPC did not become ready in time."
+          docker compose -f docker-compose.test.yml logs
+          exit 1
+
+      - name: Build WASM contracts
+        run: ./scripts/build.sh
+
+      - name: Deploy CertificateContract and AnalyticsContract
+        run: npm run deploy:contracts:local
+
+      - name: Seed student and submit 100% progress
+        run: npm run seed:e2e && npm run test:e2e:seed-progress
+
+      - name: Run certificate issuance E2E test
+        run: npx jest tests/e2e/certificate-issuance.test.ts --runInBand --forceExit
+
+      - name: Tear down Docker stack
+        if: always()
+        run: docker compose -f docker-compose.test.yml down -v
+
+  openapi-validation:
+    name: Contracts - OpenAPI Spec Lint & Validation
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request'
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate OpenAPI spec
+        run: npm run openapi:generate
+
+      - name: Lint OpenAPI spec with Spectral
+        run: npx spectral lint openapi.json --fail-severity=error
+
+      - name: Run OpenAPI validation integration tests
+        run: npm run test:openapi-validation
