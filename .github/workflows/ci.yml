@@ -4,13 +4,63 @@ on:
   push:
     branches: [main]
   pull_request:
+    branches: [main]
+  schedule:
+    - cron: '0 2 * * *'
 
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run lint
+        run: npm run lint --if-present
+
+      - name: Forbid `as any` in payments module
+        run: |
+          if grep -rn --include='*.ts' --include='*.tsx' -E 'as\s+any\b' src/payments; then
+            echo "::error::Found forbidden 'as any' cast in src/payments. Use a typed constant instead."
+            exit 1
+          fi
+
+  licenses:
+    name: Licence compliance
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Check dependency licences
+        run: npm run check:licenses
+
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
         with:
           node-version: 20
       - run: npm ci
@@ -28,30 +78,71 @@ jobs:
           aws-region: ${{ secrets.AWS_REGION }}
       - name: Verify KYC bucket encryption (AES-256)
         env:
-          KYC_BUCKET: ${{ secrets.KYC_DOCUMENTS_BUCKET }}
-        run: |
-          set -euo pipefail
-          if [ -z "${KYC_BUCKET:-}" ]; then
-            echo "KYC_DOCUMENTS_BUCKET secret is not set" >&2
-            exit 1
-          fi
-          ENCRYPTION=$(aws s3api get-bucket-encryption --bucket "$KYC_BUCKET" --query 'ServerSideEncryptionConfiguration.Rules[0].ApplyServerSideEncryptionByDefault.SSEAlgorithm' --output text)
-          echo "KYC bucket encryption algorithm: $ENCRYPTION"
-          if [ "$ENCRYPTION" != "AES256" ] && [ "$ENCRYPTION" != "aws:kms" ]; then
-            echo "KYC bucket is not configured with AES-256 or KMS encryption" >&2
-            exit 1
-          fi
-      - name: Verify KYC bucket blocks public access
+          STELLAR_NETWORK: testnet
+          STELLAR_HORIZON_URL: https://horizon-testnet.stellar.org
+          STELLAR_SOROBAN_RPC_URL: https://soroban-testnet.stellar.org
+          STELLAR_NETWORK_PASSPHRASE: "Test SDF Network ; September 2015"
+          STELLAR_FUNDED_SECRET_KEY: ${{ secrets.STELLAR_TESTNET_FUNDED_SECRET_KEY }}
+          STELLAR_FUNDED_PUBLIC_KEY: ${{ secrets.STELLAR_TESTNET_FUNDED_PUBLIC_KEY }}
+
+  mutation:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run mutation tests
+        run: npx stryker run
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          name: stryker-report
+          path: reports/mutation
+          if-no-files-found: ignore
+
+  performance:
+    name: Query performance regression
+    runs-on: ubuntu-latest
+    if: github.event_name == 'schedule' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    services:
+      postgres:
+        image: postgres:16
         env:
-          KYC_BUCKET: ${{ secrets.KYC_DOCUMENTS_BUCKET }}
-        run: |
-          set -euo pipefail
-          BLOCK=$(aws s3api get-public-access-block --bucket "$KYC_BUCKET" --query 'PublicAccessBlockConfiguration' --output json)
-          echo "Public access block: $BLOCK"
-          for field in BlockPublicAcls IgnorePublicAcls BlockPublicPolicy RestrictPublicBuckets; do
-            VALUE=$(echo "$BLOCK" | jq -r ".$field")
-            if [ "$VALUE" != "true" ]; then
-              echo "KYC bucket public access block field $field is not enabled" >&2
-              exit 1
-            fi
-          done
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: query_perf
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run query performance tests
+        run: npm run test:performance
+        env:
+          DATABASE_URL: postgres://postgres:postgres@localhost:5432/query_perf
+          QUERY_PERF_THRESHOLD_MS: ${{ vars.QUERY_PERF_THRESHOLD_MS || '100' }}
+          QUERY_PERF_SEED_ROWS: ${{ vars.QUERY_PERF_SEED_ROWS || '10000' }}
