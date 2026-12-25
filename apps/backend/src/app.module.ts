@@ -52,6 +52,7 @@ import { validationSchema } from './config/validation.schema';
 
 import { RateLimitModule } from './rate-limit/rate-limit.module';
 import { UserRateLimitGuard } from './rate-limit/user-rate-limit.guard';
+import { DifferentiatedRateLimitGuard } from './rate-limit/differentiated-rate-limit.guard';
 import { AccessControlModule } from './access-control/access-control.module';
 import { BatchModule } from './batch/batch.module';
 import { ImportExportModule } from './import-export/import-export.module';
@@ -187,6 +188,10 @@ export class GracefulShutdownService implements OnApplicationShutdown {
     {
       provide: APP_GUARD,
       useClass: UserRateLimitGuard,
+    },
+    {
+      provide: APP_GUARD,
+      useClass: DifferentiatedRateLimitGuard,
     },
     IpAllowlistGuard,
     GracefulShutdownService,
